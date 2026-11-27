@@ -447,6 +447,20 @@ export interface TradeExpectation {
   feeRate?: number
 }
 
+/** What the hub does with an order from Solana, in its own 18-decimal
+ * integers (the panel floors them to Solana's 6 decimals). */
+export interface SolanaExpectation {
+  /** Buy: tokens delivered. Sell: dollars paid, net of the fee. */
+  expected: bigint
+  /** Buy: dollars the hub puts to work (less than sent when FAIR GENESIS caps it). */
+  spendWei: bigint
+  /** Buy: dollars the FAIR GENESIS cap turns away. */
+  clampedWei: bigint
+  feeBps: number
+  /** This trader's FAIR GENESIS window (dollars, ms). */
+  genesis: { endsAt: number; spentUsd: number; capUsd: number }
+}
+
 /** Which world an on-chain store is talking to. */
 export type NetworkProfile = 'local' | 'testnet' | 'mainnet'
 
@@ -573,9 +587,17 @@ export interface StoreValue {
     solana?: {
       cluster: string
       programId: string
+      /** An RPC that answers a browser (the manifest's). */
+      rpc: string
       explorer: string
       depositCap?: number
       liquidity?: number
+    }
+    /** Trading from Solana: the hub's arithmetic for a Solana trader (its
+     * 32-byte key), read fresh, and whether the hub would open a token there. */
+    solanaHub?: {
+      expect: (num: number, side: Side, amountWei: bigint, actor: `0x${string}`) => Promise<SolanaExpectation | null>
+      checkOpen: (num: number) => Promise<OpenCheck>
     }
     /** Per-chain balances, vault state and messaging fees. */
     chainInfo?: Record<string, ChainInfo>

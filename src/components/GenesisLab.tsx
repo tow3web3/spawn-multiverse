@@ -3,7 +3,10 @@ import { useStore, GLOBAL_SUPPLY, START_PRICE, type CreatureLinks, type FeeMode 
 import { chainName, dollarOn, useChainSet } from '../lib/liveChains'
 import { fmtNum, fmtPrice } from '../lib/format'
 import { cleanLinks, LINK_META } from '../lib/links'
-import { processImage, uploadTokenImage } from '../lib/tokenImage'
+import { hostedImagePath, processImage, uploadTokenImage } from '../lib/tokenImage'
+import { lamportsToSol, parseUnits6, solscanTx, standardChain } from '../lib/solanaTrade'
+import { connectSolana, discoverWallets, useSolanaWallet } from '../solana/wallet'
+import { FEE_MODE_INDEX } from '../onchain/abi'
 import { IMAGE_PATH_SAMPLE, MAX_META_BYTES, buildMetaURI, utf8Len } from '../lib/tokenMeta'
 import { ChainDots, Sparkle } from './bits'
 import { ChainChip, ChainLogo, CoinLogo, coinOf } from './ChainLogos'
@@ -40,6 +43,12 @@ export function GenesisLab({
   /** On-chain: the chain the launch is signed and paid from. */
   const [fromChain, setFromChain] = useState<string | null>(null)
   const [launchFee, setLaunchFee] = useState<number | null>(null)
+  /** Launching FROM SOLANA: a Solana wallet signs (spawn_token), the hub
+   * creates the token a minute or two later. */
+  const solLaunch = !!onchain?.solana && fromChain === 'solana' && !chainSet.single
+  const { wallet: solWallet } = useSolanaWallet()
+  const [solFee, setSolFee] = useState<bigint | null>(null)
+  const [solSent, setSolSent] = useState<{ signature: string; ticker: string; devBuy: boolean } | null>(null)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -99,6 +108,73 @@ export function GenesisLab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onchain?.status, onchain?.sponsored, from?.id, name, ticker, linksKey, feeMode, devBuyNum > 0, image !== null])
 
+  // from Solana: the spawn's LayerZero fee, quoted by the Solana gateway
+  useEffect(() => {
+    if (!solLaunch || !onchain?.solana) return
+    discoverWallets()
+    const sol = onchain.solana
+    let stale = false
+    setSolFee(null)
+    const t = window.setTimeout(() => {
+      void import('../solana/gateway')
+        .then((m) => m.loadGateway(sol))
+        .then((gw) =>
+          gw.quoteSpawn(
+            {
+              name: (name.trim() || 'TURBO PICKLE').toUpperCase(),
+              symbol: (ticker.trim() || 'PICKL').toUpperCase(),
+              metaUri: buildMetaURI({ links: cleanLinks(links), feeMode, image: image ? IMAGE_PATH_SAMPLE : undefined }),
+              devBuyUsdc: devBuyNum > 0 ? 1n : 0n,
+              feeMode: FEE_MODE_INDEX[feeMode],
+            },
+            solWallet?.address ?? null,
+          ),
+        )
+        .then((fee) => !stale && setSolFee(fee))
+        .catch(() => undefined)
+    }, 350)
+    return () => {
+      stale = true
+      window.clearTimeout(t)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [solLaunch, name, ticker, linksKey, feeMode, devBuyNum > 0, image !== null, solWallet?.address])
+
+  /** Launch from Solana: build spawn_token, simulate it, then the wallet
+   * signs. The token is born on the hub ~1–2 min later; a dev buy is
+   * delivered to the creator's Solana wallet (parked until the token's mint
+   * exists there — claimed from its page). */
+  const launchFromSolana = async (imageUrl: string | undefined) => {
+    const sol = onchain!.solana!
+    if (onchain?.risk && !onchain.risk.accepted) {
+      onchain.risk.show()
+      return
+    }
+    const w = solWallet ?? (await connectSolana())
+    const { loadGateway } = await import('../solana/gateway')
+    const gw = await loadGateway(sol)
+    const devBuyUsdc = parseUnits6(devBuyStr)
+    const prep = await gw.prepareSpawn(w.address, {
+      name: name.trim().toUpperCase(),
+      symbol: ticker.trim().toUpperCase(),
+      metaUri: buildMetaURI({ links: cleanLinks(links), feeMode, image: hostedImagePath(imageUrl) }),
+      devBuyUsdc,
+      feeMode: FEE_MODE_INDEX[feeMode],
+    })
+    if (!prep.sim.ok) throw new Error(`simulation failed, nothing was signed: ${prep.sim.reason ?? ''}`)
+    let sent
+    try {
+      sent = await gw.send(w, prep, standardChain(sol.cluster))
+    } catch (e) {
+      if (/reject|denied|cancel|declin/i.test(e instanceof Error ? e.message : String(e))) {
+        setSpawnErr('LAUNCH DECLINED IN THE WALLET — NOTHING WAS SENT.')
+        return
+      }
+      throw e
+    }
+    setSolSent({ signature: sent.signature, ticker: ticker.trim().toUpperCase(), devBuy: devBuyUsdc > 0n })
+  }
+
   const previewName = (name.trim() || 'TURBO PICKLE').toUpperCase()
   const previewTicker = (ticker.trim() || 'PICKL').toUpperCase()
   // On-chain the links, the fee mode and the image path share one 1024-byte
@@ -151,6 +227,10 @@ export function GenesisLab({
             setHosting(false)
           }
         }
+      }
+      if (solLaunch) {
+        await launchFromSolana(imageUrl)
+        return
       }
       // The dev buy rides INSIDE the spawn — the one FAIR GENESIS exemption.
       let devBuyUsd = 0
@@ -411,10 +491,10 @@ export function GenesisLab({
                       key={ch.id}
                       type="button"
                       onClick={() => setFromChain(ch.id)}
-                      aria-pressed={from.id === ch.id}
+                      aria-pressed={!solLaunch && from.id === ch.id}
                       title={info?.[ch.id]?.local ? `${ch.label} — the hub chain: instant` : ch.label}
                       className={`inline-flex items-center gap-1.5 rounded-lg border-2 py-1.5 pl-2 pr-2.5 font-mono text-[10px] font-bold transition ${
-                        from.id === ch.id
+                        !solLaunch && from.id === ch.id
                           ? 'border-lime bg-lime text-ink'
                           : 'border-white/25 text-white/60 hover:border-white/50'
                       }`}
@@ -424,7 +504,54 @@ export function GenesisLab({
                       {info?.[ch.id]?.local ? ' ⚡' : ''}
                     </button>
                   ))}
+                  {onchain.solana && !chainSet.single && (
+                    <button
+                      type="button"
+                      onClick={() => setFromChain('solana')}
+                      aria-pressed={solLaunch}
+                      data-launch-from="solana"
+                      title="Solana — signed with a Solana wallet (Phantom, Solflare, Backpack…)"
+                      className={`inline-flex items-center gap-1.5 rounded-lg border-2 py-1.5 pl-2 pr-2.5 font-mono text-[10px] font-bold transition ${
+                        solLaunch ? 'border-lime bg-lime text-ink' : 'border-white/25 text-white/60 hover:border-white/50'
+                      }`}
+                    >
+                      <ChainLogo id="solana" size={16} />
+                      SOLANA ◎
+                    </button>
+                  )}
                 </div>
+                {solLaunch ? (
+                  <div className="mt-2 font-mono text-[10px] leading-relaxed text-white/40" data-testid="solana-launch">
+                    From Solana the launch is signed with a Solana wallet and crosses LayerZero to the hub: your token
+                    appears in the pit ~1–2 min later, on every chain.{' '}
+                    {solWallet ? (
+                      <span className="text-white/70">
+                        Signing with {solWallet.name} · {solWallet.address.slice(0, 4)}…{solWallet.address.slice(-4)}.
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void connectSolana().catch((e) => setSpawnErr(String(e?.message ?? e).toUpperCase()))}
+                        className="rounded-md border-2 border-lime px-2 py-0.5 font-bold text-lime hover:bg-lime hover:text-ink"
+                      >
+                        ◎ CONNECT A SOLANA WALLET
+                      </button>
+                    )}{' '}
+                    <span className="text-lime">
+                      Network fee{' '}
+                      {solFee === null ? (
+                        'quoting…'
+                      ) : (
+                        <>
+                          ≈ <CoinLogo id="sol" size={13} className="-mt-0.5 mr-0.5" />
+                          {lamportsToSol(solFee).toFixed(4)} SOL
+                        </>
+                      )}{' '}
+                      + gas — it pays the messages that create your token everywhere
+                      {devBuyNum > 0 ? ' and bring your dev buy home' : ''}. Not refundable.
+                    </span>
+                  </div>
+                ) : (
                 <p className="mt-2 font-mono text-[10px] leading-relaxed text-white/40">
                   {fromInstant
                     ? onchain.network === 'local'
@@ -451,6 +578,7 @@ export function GenesisLab({
                     )}
                   </span>
                 </p>
+                )}
               </>
             )}
 
@@ -517,7 +645,9 @@ export function GenesisLab({
               block 0 accepts no buys, then for 10 minutes buys pay a snipe tax decaying 30%→1%
               (routed like your fees) with a $250 cap per wallet. Your dev buy rides inside the
               spawn itself and is the one disclosed exemption.
-              {onchain && from
+              {solLaunch
+                ? ' It is paid in USDC from your Solana wallet, and the tokens land there (claim them on the token page if they beat the token to Solana).'
+                : onchain && from
                 ? ` It is paid in ${dollar.symbol} from your ${from.label} balance${
                     fromInfo && wallet ? ` ($${Math.max(fromInfo.usdc, fromInfo.ousd).toFixed(2)} available)` : ''
                   }, approved for the exact amount.`
@@ -576,13 +706,41 @@ export function GenesisLab({
                 {spawnErr}
               </p>
             )}
+            {solSent && (
+              <div className="mt-3 rounded-xl border-3 border-lime bg-lime/10 p-3" data-testid="solana-launch-sent">
+                <p className="font-mono text-[10px] font-bold leading-relaxed tracking-wide text-lime">
+                  ✓ LAUNCH SENT FROM SOLANA — THE HUB CREATES ${solSent.ticker} IN ~1–2 MIN, THEN IT IS IN THE PIT ON
+                  EVERY CHAIN.
+                  {solSent.devBuy
+                    ? ' YOUR DEV BUY LANDS IN YOUR SOLANA WALLET (IF IT BEATS THE TOKEN THERE, CLAIM IT ON THE TOKEN PAGE, FROM SOLANA).'
+                    : ''}{' '}
+                  <a
+                    href={solscanTx(solSent.signature, onchain?.solana?.cluster, onchain?.solana?.explorer)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline"
+                  >
+                    VIEW ↗
+                  </a>
+                </p>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="mt-2 rounded-lg border-2 border-lime bg-lime px-3 py-1.5 font-mono text-[10px] font-bold text-ink"
+                >
+                  BACK TO THE PIT
+                </button>
+              </div>
+            )}
             <p className="mt-3 font-mono text-[10px] leading-relaxed text-white/35">
               {!ready
                 ? '' // the reason the button is closed is said just above
                 : !onchain
                   ? 'Simulation — demo money only, no transaction is submitted.'
                   : onchain.network === 'mainnet'
-                    ? `MAINNET — this submits a real transaction and spends real ${dollar.symbol}${from?.id === 'bnb' ? ' (Binance USDT, pooled with the USDC of the other chains)' : ''} and ${from?.id === 'ethereum' ? 'Ethereum L1 gas' : 'gas'}. Unaudited contracts: only what you can lose.`
+                    ? solLaunch
+                      ? 'MAINNET — this submits a real Solana transaction and spends real USDC (the dev buy, if any) and SOL. Unaudited contracts: only what you can lose.'
+                      : `MAINNET — this submits a real transaction and spends real ${dollar.symbol}${from?.id === 'bnb' ? ' (Binance USDT, pooled with the USDC of the other chains)' : ''} and ${from?.id === 'ethereum' ? 'Ethereum L1 gas' : 'gas'}. Unaudited contracts: only what you can lose.`
                     : onchain.network === 'testnet'
                       ? 'Public testnet — real transactions, play money.'
                       : 'Local devnet — real transactions against your own node, play money.'}

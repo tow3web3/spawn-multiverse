@@ -2413,6 +2413,8 @@ export function OnchainProvider({
   const openPrice = async (
     entry: TokenEntry,
     c: ChainIO,
+    /** Solana: the hub's verdict only — its fee is quoted by the Solana panel. */
+    hubOnly = false,
   ): Promise<{ ok: true; fee: bigint } | { ok: false; reason: string; tooDear?: boolean }> => {
     const hub = hubClientRef.current
     const m = manifestRef.current
@@ -2457,7 +2459,7 @@ export function OnchainProvider({
             reason: `${up(c.id)} is too expensive right now: at today's price the hub would not send $${entry.meta.ticker} there, so no fee is taken. Try again later.`,
           }
         : { ok: false, reason: `The hub cannot price a message to ${up(c.id)} right now. Try again later.` }
-    return { ok: true, fee: await feeFor(c, 'quoteOpen') }
+    return { ok: true, fee: hubOnly ? 0n : await feeFor(c, 'quoteOpen') }
   }
 
   const checkOpen = useCallback(async (num: number, chainId: string): Promise<OpenCheck> => {
@@ -2471,6 +2473,46 @@ export function OnchainProvider({
       return { ok: false, reason: reasonOf(e, c.dollar.symbol) }
     }
   }, [])
+
+  /** Trading FROM SOLANA (a Solana wallet signs; components/SolanaTrade.tsx):
+   * what the hub does with a 32-byte trader's order, by its own arithmetic,
+   * from a fresh read of the curve and of that trader's FAIR GENESIS window
+   * — 18-decimal in and out. And whether the hub would open a token there. */
+  const solanaHub = useMemo(
+    () => ({
+      expect: async (num: number, side: Side, amountWei: bigint, actor: `0x${string}`) => {
+        const entry = entriesRef.current.get(num)
+        const hub = hubClientRef.current
+        const m = manifestRef.current
+        if (!entry || !hub || !m) return null
+        const [row, fg] = await Promise.all([
+          hub.readContract({ address: m.pad, abi: padAbi, functionName: 'getToken', args: [BigInt(num - 1)] }),
+          hub.readContract({ address: m.pad, abi: padAbi, functionName: 'fairGenesisOf', args: [entry.token, actor] }),
+        ])
+        const curve = { vBase: row[7], vTokens: row[8], sold: row[9], ascended: row[10] }
+        const genesis = { endsAt: at(fg[0]), spentUsd: ef(fg[2]), capUsd: ef(fg[3]) }
+        if (side === 'buy') {
+          const e = expectBuy(curve, amountWei, { snipeBps: fg[1], spent: fg[2], cap: fg[3] })
+          return { expected: e.tokens, spendWei: e.spendable, clampedWei: e.clamped, feeBps: Number(e.feeBps), genesis }
+        }
+        return { expected: expectSell(curve, amountWei), spendWei: 0n, clampedWei: 0n, feeBps: 100, genesis }
+      },
+      checkOpen: async (num: number): Promise<OpenCheck> => {
+        const entry = entriesRef.current.get(num)
+        const sol = solanaRef.current
+        if (!entry || !sol) return { ok: false, reason: 'Solana is not part of this deployment.' }
+        try {
+          // the hub side only reads the label and the name of the chain
+          const p = await openPrice(entry, { id: sol.id, label: sol.label, v72: true } as ChainIO, true)
+          return p.ok ? { ok: true, fee: 0 } : p
+        } catch (e) {
+          return { ok: false, reason: reasonOf(e, 'USDC') }
+        }
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
 
   /** Asks the hub for this chain's replica of a token that never reached
    * it. The caller pays the round trip in this chain's gas coin; the replica
@@ -2847,6 +2889,7 @@ export function OnchainProvider({
     return {
       cluster: solanaSide.cluster,
       programId: solanaSide.programId,
+      rpc: solanaSide.rpc,
       explorer: solanaSide.explorer ?? 'https://solscan.io',
       depositCap: cap !== undefined ? fromUnits(BigInt(cap), 6) : undefined,
       liquidity: vault !== null ? fromUnits(vault, 6) : undefined,
@@ -2909,6 +2952,7 @@ export function OnchainProvider({
         chains: chainIds,
         tradeChains,
         solana: solanaInfo,
+        solanaHub,
         chainInfo,
         hubPaused,
         walletSource,
@@ -2952,6 +2996,7 @@ export function OnchainProvider({
       chainIds,
       tradeChains,
       solanaInfo,
+      solanaHub,
       chainInfo,
       contracts,
       hubPaused,

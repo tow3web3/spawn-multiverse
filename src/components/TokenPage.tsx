@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import {
   useStore,
   shortAddr,
@@ -32,6 +32,9 @@ import { OpenToken } from './OpenToken'
 import { ContractAddresses } from './ContractAddresses'
 import { ttlText } from '../lib/v72'
 
+/** The Solana panel (and, behind it, web3.js) loads when Solana is picked. */
+const SolanaTrade = lazy(() => import('./SolanaTrade').then((m) => ({ default: m.SolanaTrade })))
+
 const QUICK_USD = [10, 50, 100]
 const QUICK_PCT = [25, 50, 75, 100]
 /** Price tolerances offered for a protected trade, in bps. */
@@ -61,15 +64,22 @@ export function TokenPage({ num, onBack }: { num: number; onBack: () => void }) 
   // live, but this page signs with EVM wallets)
   const tradeChains = chainSet.tradable
   const solanaOnly = liveChains.filter((ch) => !tradeChains.some((t) => t.id === ch.id))
+  /** On-chain with Solana live: Solana is traded here too, from a Solana
+   * wallet (Phantom & co.) — its own panel, SolanaTrade. */
+  const solanaPanel = !!onchain?.solana
+  const solTrading = solanaPanel && chain === 'solana'
+  /** The page opens on an EVM chain; Solana once the user picks it. */
+  const pickedSolana = useRef(false)
   const info = onchain?.chainInfo
   // the dollar of the SELECTED chain: labels, decimals and approvals follow it
   const dollar = dollarOn(chain, info)
   useEffect(() => {
     if (!tradeChains.length || tradeChains.some((c) => c.id === chain)) return
+    if (chain === 'solana' && solanaPanel && pickedSolana.current) return
     // start from the hub chain's own gateway when there is one: it is instant
     setChain(tradeChains.find((c) => info?.[c.id]?.local)?.id ?? tradeChains[0].id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onchain?.chains?.join(), onchain?.tradeChains?.join(), chain])
+  }, [onchain?.chains?.join(), onchain?.tradeChains?.join(), chain, solanaPanel])
   const [usdStr, setUsdStr] = useState('50')
   const [pct, setPct] = useState(50)
   /** `neutral`: it came back whole (refused at its minimum) — not an error. */
@@ -655,7 +665,11 @@ export function TokenPage({ num, onBack }: { num: number; onBack: () => void }) 
                     : undefined
                 }
               >
-                {!wallet ? (
+                {solTrading ? (
+                  <span className="inline-flex items-center gap-1">
+                    <ChainLogo id="solana" size={12} /> SOLANA WALLET
+                  </span>
+                ) : !wallet ? (
                   'NO WALLET'
                 ) : ci ? (
                   <span className="inline-flex items-center gap-1">
@@ -723,9 +737,46 @@ export function TokenPage({ num, onBack }: { num: number; onBack: () => void }) 
                   <span className="whitespace-nowrap rounded bg-ink px-1 text-[8px] text-lime">{text}</span>
                 </button>
               ))}
-              {/* a live chain this page does not sign on (Solana): shown live,
-                  never selectable — its address is in CONTRACT ADDRESSES */}
-              {solanaOnly.map((ch) => {
+              {/* Solana: traded here from a Solana wallet (its own panel) */}
+              {solanaPanel &&
+                solanaOnly.map((ch) => {
+                  const na = onchain?.unavailable?.[num]?.[ch.id]
+                  return (
+                    <button
+                      key={ch.id}
+                      onClick={() => {
+                        pickedSolana.current = true
+                        setChain(ch.id)
+                        setMsg(null)
+                      }}
+                      title={
+                        na === 'closed'
+                          ? `${ch.label} — not open yet: open it there for a small network fee, from a Solana wallet`
+                          : na
+                            ? `${ch.label} — not available yet: the token is still arriving here`
+                            : `${ch.label} — trades in USDC from a Solana wallet (Phantom, Solflare, Backpack…)`
+                      }
+                      aria-pressed={chain === ch.id}
+                      data-chain={ch.id}
+                      data-unavailable={na ?? undefined}
+                      className={`group inline-flex items-center gap-1.5 rounded-lg border-2 py-1 pl-1.5 pr-2.5 font-mono text-[10px] font-bold transition ${
+                        chain === ch.id ? 'border-ink shadow-brutal-sm -translate-y-0.5' : 'border-ink/30 bg-white hover:border-ink'
+                      } ${na ? 'border-dashed' : ''}`}
+                      style={chain === ch.id ? { background: ch.color } : undefined}
+                    >
+                      <span className={na ? 'grayscale' : ''}>
+                        <ChainLogo id={ch.id} size={18} />
+                      </span>
+                      <span className={chain === ch.id ? '' : 'opacity-50 group-hover:opacity-100'}>
+                        {ch.label}
+                        {na === 'closed' ? ' · OPEN IT' : na ? ' · NOT YET' : ' ◎'}
+                      </span>
+                    </button>
+                  )
+                })}
+              {/* a live chain this page does not sign on: shown live, never
+                  selectable — its address is in CONTRACT ADDRESSES */}
+              {!solanaPanel && solanaOnly.map((ch) => {
                 const open = !!onchain?.contracts?.[num]?.replicas[ch.id]
                 return (
                   <span
@@ -742,7 +793,13 @@ export function TokenPage({ num, onBack }: { num: number; onBack: () => void }) 
                 )
               })}
             </div>
-            {solanaOnly.length > 0 && (
+            {solTrading && (
+              <p className="mt-1.5 font-mono text-[9px] font-bold leading-relaxed opacity-60" data-testid="solana-note">
+                ◎ SOLANA TRADES FROM A SOLANA WALLET (PHANTOM, SOLFLARE, BACKPACK…) IN SOLANA USDC — THE SAME TOKEN, THE
+                SAME SUPPLY, THE SAME PRICE. THE OTHER CHAINS SIGN WITH AN EVM WALLET.
+              </p>
+            )}
+            {!solanaPanel && solanaOnly.length > 0 && (
               <p className="mt-1.5 font-mono text-[9px] font-bold leading-relaxed opacity-60" data-testid="solana-note">
                 {solanaOnly.map((ch) => chainName(ch.id).toUpperCase()).join(', ')} IS LIVE
                 {solanaOnly.some((ch) => onchain?.contracts?.[num]?.replicas[ch.id])
@@ -764,6 +821,12 @@ export function TokenPage({ num, onBack }: { num: number; onBack: () => void }) 
                 : ''}
               {ci?.protected ? ' · PRICE-PROTECTED 🛡' : ''}
             </p>
+            {solTrading ? (
+              <Suspense fallback={<p className="mt-3 font-mono text-[10px] font-bold opacity-50">✳ LOADING SOLANA…</p>}>
+                <SolanaTrade num={num} ticker={c.ticker} side={side} unavailable={unavailableHere} />
+              </Suspense>
+            ) : (
+            <>
             {/* v7.2: not open here — offer the open instead of a refused trade */}
             {unavailableHere === 'closed' && (
               <OpenToken num={num} chain={chain} ticker={c.ticker} onOpened={(text) => setMsg({ ok: true, text })} />
@@ -1068,6 +1131,8 @@ export function TokenPage({ num, onBack }: { num: number; onBack: () => void }) 
                 )}
               </p>
             )}
+            </>
+            )}
           </div>
 
           {/* deliveries that beat their token to a chain wait at the gateway */}
@@ -1173,10 +1238,13 @@ export function TokenPage({ num, onBack }: { num: number; onBack: () => void }) 
                       <ChainLogo id={ch.id} size={20} />
                     </span>
                     <span className="font-mono text-[10px] font-bold">{na ? '—' : fmtPrice(c.price)}</span>
-                    {na === 'closed' && tradeChains.some((t) => t.id === ch.id) ? (
+                    {na === 'closed' && (tradeChains.some((t) => t.id === ch.id) || (solanaPanel && ch.id === 'solana')) ? (
                       <button
                         type="button"
-                        onClick={() => setChain(ch.id)}
+                        onClick={() => {
+                          if (ch.id === 'solana') pickedSolana.current = true
+                          setChain(ch.id)
+                        }}
                         className="ml-auto rounded border border-ink bg-white px-1 font-mono text-[8px] font-bold hover:bg-lime"
                       >
                         OPEN IT
@@ -1210,6 +1278,7 @@ export function TokenPage({ num, onBack }: { num: number; onBack: () => void }) 
             num={num}
             ticker={c.ticker}
             onOpenOn={(id) => {
+              if (id === 'solana') pickedSolana.current = true
               setChain(id)
               document.querySelector(`button[data-chain="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
             }}

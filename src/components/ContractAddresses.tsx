@@ -129,7 +129,7 @@ export function ContractAddresses({
                   <CopyButton text={addr} what={`${chainName(ch.id)} ${ticker}`} />
                   <ExplorerLink href={k.links[ch.id]} chain={ch.id} />
                 </>
-              ) : why === 'closed' && cs.tradable.some((t) => t.id === ch.id) ? (
+              ) : why === 'closed' && (cs.tradable.some((t) => t.id === ch.id) || (ch.id === 'solana' && !!onchain?.solana)) ? (
                 <>
                   <span className="min-w-0 flex-1 truncate font-mono text-[9px] font-bold opacity-55">NOT OPEN HERE YET</span>
                   <button

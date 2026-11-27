@@ -107,7 +107,7 @@ export function RiskNotice() {
     ],
     [
       'ONE UNIVERSE, SIX CHAINS',
-      `One token, one supply, one price on every chain. Trading is live on ${cs.names}; a chain that is not listed there cannot be traded on yet.${cs.tradable.length < cs.live.length ? ` This site signs with EVM wallets, so it trades from ${listNames(cs.tradable)}; ${listNames(cs.live.filter((c) => !cs.tradable.includes(c)))} is traded from its own wallets.` : ''}${cs.joinNote ? ` ${cs.joinNote}` : ''}`,
+      `One token, one supply, one price on every chain. Trading is live on ${cs.names}; a chain that is not listed there cannot be traded on yet.${cs.tradable.length < cs.live.length ? ` An EVM wallet (MetaMask & co.) trades from ${listNames(cs.tradable)}; a Solana wallet (Phantom, Solflare, Backpack…) trades from ${listNames(cs.live.filter((c) => !cs.tradable.includes(c)))} — on the same token page.` : ''}${cs.joinNote ? ` ${cs.joinNote}` : ''}`,
     ],
     ...(bnb
       ? ([
