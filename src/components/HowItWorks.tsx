@@ -52,6 +52,11 @@ const ABILITIES = [
     title: 'MOVE YOUR DOLLARS',
     body: 'Each chain pays out of its own vault. If yours is short you get a claim instead — and you can send that claim to any chain whose vault can pay it, where it arrives as that chain’s dollar.',
   },
+  {
+    icon: '◎',
+    title: 'TRADE FROM SOLANA WITH PHANTOM',
+    body: 'Pick Solana on any token page and connect Phantom — or Solflare, Backpack, any Solana wallet. You pay in Solana USDC plus a small SOL fee; the order crosses to the hub, and the tokens land in your wallet a minute or two later. Same token, same supply, same price.',
+  },
 ]
 
 const more = (cs: ChainSet, onchain: boolean, hubChain: string | undefined) => [
@@ -139,8 +144,8 @@ export function HowItWorks() {
 
         {/* three things you can do here — on the landing page, not only in the app */}
         <div className="mt-8" data-testid="abilities">
-          <p className="font-mono text-[11px] font-bold tracking-[0.2em] text-lime">◉ AND THREE THINGS YOU CAN DO</p>
-          <div className="mt-3 grid gap-4 md:grid-cols-3">
+          <p className="font-mono text-[11px] font-bold tracking-[0.2em] text-lime">◉ AND FOUR THINGS YOU CAN DO</p>
+          <div className="mt-3 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             {ABILITIES.map((a) => (
               <div key={a.title} className="rounded-2xl border-3 border-lime/70 bg-void p-5">
                 <p className="text-2xl" aria-hidden="true">
