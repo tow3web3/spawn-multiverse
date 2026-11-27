@@ -127,6 +127,7 @@ import {
   type SolanaManifestChain,
 } from './abi'
 import { logReader, logSources, rpcTransport, type LogReader } from './rpc'
+import { loadHistory } from './history'
 import { mintOf, readAccounts } from './solana'
 import { solscanToken } from '../lib/solana'
 import type { FaceId } from '../components/Faces'
@@ -173,7 +174,11 @@ const FUNDER_PK = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f
 // chain allocation and volume are summed from it, and a truncated tape would
 // show them wrong. Its log endpoint takes 50,000-block calls (rpc.ts); Base
 // makes 0.2s blocks now, so that is ~9 calls per day of history (103 for the
-// first 11 days) — a cost that grows with the protocol's age.
+// first 11 days) — a cost that grows with the protocol's age. So the site's
+// history function (src/onchain/history.ts) serves that history up to a
+// recent block, and the chain is read only past it; when it fails a check
+// the whole history is read here as before. With it, a testnet's tape also
+// starts at `fromBlock` instead of this floor.
 const BACKFILL_BLOCKS = 60_000n
 /** The risk notice is accepted once per deployment generation: v7.2 (one
  * universe, six chains, two dollars) carries risks the v7.1 notice did not. */
@@ -554,6 +559,10 @@ export function OnchainProvider({
   /** v6 FAIR GENESIS: creature num -> live window state for the connected wallet. */
   const fairGenesisRef = useRef<Record<number, { endsAt: number; spentUsd: number; capUsd: number }>>({})
   const lastBlockRef = useRef(0n)
+  /** The tape's history up to `lastBlockRef − 1`, served by the site's
+   * history function (src/onchain/history.ts) at boot: the first poll that
+   * reads the chain past it puts it in front of what it read, then drops it. */
+  const seedLogsRef = useRef<Log[] | null>(null)
   /** Chain clock minus browser clock, measured once at boot. Every on-chain
    * timestamp is shifted onto the browser's clock as it is read, so the UI
    * can keep comparing against Date.now() — a visitor's wrong clock (or a
@@ -810,14 +819,20 @@ export function OnchainProvider({
     //    A tape that cannot be read this time is NOT fatal: the cursor stays,
     //    the next poll tries again, and the rest of this poll (replicas, the
     //    chains' state, the wallet) still runs.
+    //    The history from boot (seedLogsRef) goes first, once, in block order.
     const head = await hub.getBlockNumber({ cacheTime: 0 })
     const latest = isLocalRef.current || head < 10n ? head : head - 10n
-    const logs =
+    const seed = seedLogsRef.current
+    const fresh =
       latest >= lastBlockRef.current
         ? await hubLogsRef.current!.getLogs(m.pad, lastBlockRef.current, latest).catch(() => null)
-        : null
+        : seed
+          ? []
+          : null
+    const logs = fresh && seed ? [...seed, ...fresh] : fresh
     if (logs) {
-      lastBlockRef.current = latest + 1n
+      seedLogsRef.current = null
+      if (latest >= lastBlockRef.current) lastBlockRef.current = latest + 1n
       const parsed = parseEventLogs({ abi: padAbi, logs })
       const byToken = new Map<string, TokenEntry>()
       for (const e of entriesRef.current.values()) byToken.set(e.token.toLowerCase(), e)
@@ -1232,6 +1247,26 @@ export function OnchainProvider({
           const floor = tip > BACKFILL_BLOCKS ? tip - BACKFILL_BLOCKS : 0n
           if (floor > lastBlockRef.current) lastBlockRef.current = floor
         }
+        // The tape's history up to a recent block from the site's history
+        // function (or this browser's copy), fetched while the chains below
+        // are set up. Without it (function down, an answer that fails a
+        // check) the first poll reads the chain from the block above.
+        seedLogsRef.current = null
+        const seedP =
+          isLocalRef.current || (profile !== 'mainnet' && profile !== 'testnet')
+            ? Promise.resolve(null)
+            : hub
+                .getBlockNumber({ cacheTime: 0 })
+                .then((head) =>
+                  loadHistory({
+                    net: profile,
+                    chainId: manifest.chainId,
+                    pad: manifest.pad,
+                    fromBlock: BigInt(manifest.fromBlock ?? 0),
+                    head,
+                  }),
+                )
+                .catch(() => null)
 
         iosRef.current = await Promise.all(
           evmChains.map(async (c) => {
@@ -1350,6 +1385,13 @@ export function OnchainProvider({
           }
         } catch {
           /* wallet locked or gone — stay disconnected */
+        }
+        // a history that covers the chain from fromBlock (and, on a testnet,
+        // reaches the backfill floor) replaces the read up to its cursor
+        const seed = await seedP
+        if (seed && seed.cursor + 1n >= lastBlockRef.current) {
+          seedLogsRef.current = seed.logs as Log[]
+          lastBlockRef.current = seed.cursor + 1n
         }
         if (stopped) return
         setStatus('ready')

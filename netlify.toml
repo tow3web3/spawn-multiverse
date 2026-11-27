@@ -12,3 +12,8 @@
 #   IMAGES_DISABLED=1        refuse new uploads (existing images stay up)
 #   IMAGES_ADMIN_KEY=<secret> enable take-downs: DELETE /img/<key> with header x-admin-key
 #   IMAGES_MAX_PER_HOUR=<n>  site-wide upload cap per hour (default 300)
+
+# Hub event history: netlify/functions/history.mjs serves /api/history/<net>
+# itself (its `config.path`) from the Netlify Blobs store "hub-history";
+# history-warm.mjs (scheduled, every 10 min) keeps it near the head. No
+# setting needed. To rebuild it from scratch, delete that store's entries.
