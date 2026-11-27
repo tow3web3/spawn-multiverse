@@ -55,15 +55,15 @@ function CopyButton({ text, what }: { text: string; what: string }) {
   )
 }
 
-function ExplorerLink({ base, address, chain }: { base?: string; address: string; chain: string }) {
-  if (!base) return null
+function ExplorerLink({ href, chain }: { href?: string; chain: string }) {
+  if (!href) return null
   return (
     <a
-      href={`${base}/token/${address}`}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
       data-explorer={chain}
-      title={`Open on ${base.replace(/^https?:\/\//, '')}`}
+      title={`Open on ${new URL(href).host}`}
       className="shrink-0 rounded border-2 border-ink bg-white px-1.5 py-0.5 font-mono text-[9px] font-bold hover:bg-lime"
     >
       ↗
@@ -93,7 +93,6 @@ export function ContractAddresses({
   const cs = useChainSet()
   const k = onchain?.contracts?.[num]
   if (!onchain || !k) return null
-  const info = onchain.chainInfo ?? {}
   const na = onchain.unavailable?.[num] ?? {}
 
   const row = 'flex min-w-0 items-center gap-2 rounded-lg border-2 px-2 py-1.5'
@@ -128,9 +127,9 @@ export function ContractAddresses({
                     {short(addr)}
                   </span>
                   <CopyButton text={addr} what={`${chainName(ch.id)} ${ticker}`} />
-                  <ExplorerLink base={info[ch.id]?.explorer} address={addr} chain={ch.id} />
+                  <ExplorerLink href={k.links[ch.id]} chain={ch.id} />
                 </>
-              ) : why === 'closed' ? (
+              ) : why === 'closed' && cs.tradable.some((t) => t.id === ch.id) ? (
                 <>
                   <span className="min-w-0 flex-1 truncate font-mono text-[9px] font-bold opacity-55">NOT OPEN HERE YET</span>
                   <button
@@ -143,17 +142,21 @@ export function ContractAddresses({
                 </>
               ) : (
                 <span className="min-w-0 flex-1 truncate font-mono text-[9px] font-bold opacity-55">
-                  {why === 'failed' ? 'NOT AVAILABLE HERE YET' : why === 'arriving' ? 'ARRIVING…' : 'NOT HERE YET'}
+                  {why === 'failed'
+                    ? 'NOT AVAILABLE HERE YET'
+                    : why === 'arriving'
+                      ? 'ARRIVING…'
+                      : why === 'closed'
+                        ? 'NOT OPEN HERE YET'
+                        : 'NOT HERE YET'}
                 </span>
               )}
             </div>
           )
         })}
-        {/* TODO(solana): once the mainnet manifest lists Solana, show the
-            replica's SPL mint — a PDA of the gateway program, seeds
-            ["Mint", hub token as 32 bytes] — with a solscan.io/token link.
-            Needs the program id in the manifest and an ed25519 off-curve
-            check in the browser; the provider cannot derive it today. */}
+        {/* Solana, once live, is one of the rows above: its address is the
+            replica's SPL mint, derived in the browser (lib/solana.ts) and
+            shown once that account exists; its link goes to solscan */}
         {cs.joining.map(({ chain: jc, text, sentence }) => (
           <div key={jc.id} data-ca-chain={jc.id} data-joining={jc.id} className={`${row} border-dashed border-ink/30`} title={sentence}>
             <ChainLogo id={jc.id} size={18} />
@@ -175,7 +178,7 @@ export function ContractAddresses({
             {short(k.hub)}
           </span>
           <CopyButton text={k.hub} what={`hub ${ticker}`} />
-          <ExplorerLink base={info[k.hubChain]?.explorer} address={k.hub} chain={`hub-${k.hubChain}`} />
+          <ExplorerLink href={k.links.hub} chain={`hub-${k.hubChain}`} />
         </div>
         <p className="mt-1.5 font-mono text-[9px] font-bold leading-relaxed opacity-45">
           THE CANONICAL ${ticker} ON THE HUB ({chainName(k.hubChain).toUpperCase()}): THE CURVE&apos;S OWN RECORD OF THE SUPPLY.

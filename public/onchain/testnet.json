@@ -47,7 +47,19 @@
       "chainId": 421614,
       "rpc": "https://sepolia-rollup.arbitrum.io/rpc",
       "vault": "cctp"
+    },
+    {
+      "label": 1,
+      "id": "solana",
+      "kind": "solana",
+      "cluster": "devnet",
+      "programId": "3mypQvfiLtRHQhWStYyQ6cUu6YC4hqUFBXcNNme3H95g",
+      "store": "GF11J7y5MhHFVDKJhcMFBYwVD2QirCDF2bJi9U2dUzKB",
+      "usdcVault": "Bgf7rsFXzp6vDD8zZKwsDViKW3FT8LDdhB63My5a5nZB",
+      "rpc": "https://api.devnet.solana.com",
+      "explorer": "https://solscan.io",
+      "vault": "cctp"
     }
   ],
-  "deployedAt": 1794635459978
+  "deployedAt": 1795807747216
 }

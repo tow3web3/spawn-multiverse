@@ -50,10 +50,11 @@ export function GenesisLab({
   // default launch chain: the hub chain's own gateway (instant, and the only
   // one whose launch crosses no bridge), else the first live chain
   const from =
-    onchain && liveChains.length
-      ? (liveChains.find((c) => c.id === fromChain) ??
-        liveChains.find((c) => info?.[c.id]?.local) ??
-        liveChains[0])
+    // launched FROM a chain this site signs on (on-chain: the EVM ones)
+    onchain && chainSet.tradable.length
+      ? (chainSet.tradable.find((c) => c.id === fromChain) ??
+        chainSet.tradable.find((c) => info?.[c.id]?.local) ??
+        chainSet.tradable[0])
       : undefined
   const fromInfo = from ? info?.[from.id] : undefined
   /** The dev buy is paid in the launch chain's own dollar. */
@@ -405,7 +406,7 @@ export function GenesisLab({
               <>
                 <p className={`${label} mt-5`}>LAUNCH FROM</p>
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  {liveChains.map((ch) => (
+                  {chainSet.tradable.map((ch) => (
                     <button
                       key={ch.id}
                       type="button"

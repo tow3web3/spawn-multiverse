@@ -496,8 +496,11 @@ export interface TokenContracts {
   hub: string
   /** Per chain: the replica that chain's gateway mints — what a buy there
    * delivers, what a wallet holds and what to add to a wallet. The hub
-   * chain has one too (its local gateway's). Absent: not open there yet. */
+   * chain has one too (its local gateway's). On Solana: the replica's SPL
+   * mint (base58). Absent: not open there yet. */
   replicas: Record<string, string>
+  /** Per chain, the explorer page of that replica; `hub` for the hub token. */
+  links: Record<string, string>
 }
 
 /** Can a token be opened on a chain right now (v7.2)? Checked against the
@@ -560,8 +563,20 @@ export interface StoreValue {
     /** Mints play dollars on every chain the wallet has gas on — testnets and
      * the local devnet only; absent on mainnet. */
     airdrop?: () => Promise<void>
-    /** Chain ids actually live on this deployment. */
+    /** Chain ids actually live on this deployment (Solana included once the
+     * hub has wired it). */
     chains?: string[]
+    /** The live chains this site trades from: the EVM ones (it signs with
+     * EVM wallets). Solana is live but traded from a Solana wallet. */
+    tradeChains?: string[]
+    /** Solana, when live: where it is, and its vault (USDC, read from it). */
+    solana?: {
+      cluster: string
+      programId: string
+      explorer: string
+      depositCap?: number
+      liquidity?: number
+    }
     /** Per-chain balances, vault state and messaging fees. */
     chainInfo?: Record<string, ChainInfo>
     /** The hub refuses new buys and launches (they would be refunded). */

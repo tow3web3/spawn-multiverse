@@ -1282,4 +1282,48 @@ describe('Solana (label 1): ids, compute units, lamports — refused before anyt
       expect(Object.values(P.PROFILES[name].nets).map((c) => c.label), name).to.not.include(1)
     }
   })
+
+  it('the frontend manifest lists Solana once the hub has wired its store: base58 ids, the cluster, a browser RPC — and never before', async () => {
+    const { buildManifest } = require('../scripts/lib-net')
+    const STORE = '0xe27570e3d9d6dca198b299fae076f3dc69a86c1f543637ed0c21d61d1661aefa'
+    const VAULT = '0x9ebd9f0c854704a11ae17de3522e5f8e272844b2e337209681be2da182b560ce'
+    const PAD = '0x' + '11'.repeat(20)
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spawn-solmanifest-'))
+    const stateFile = path.join(dir, 'state.json')
+    const profile = { ...P.PROFILES.testnet, stateFile }
+    fs.writeFileSync(stateFile, JSON.stringify({
+      [profile.hub]: { pad: PAD, venue: PAD, usd: PAD, adapter: PAD },
+      solana: { kind: 'solana', label: 1, eid: 40168, store: STORE, peer: STORE, vault: VAULT, programId: '3mypQvfiLtRHQhWStYyQ6cUu6YC4hqUFBXcNNme3H95g', cluster: 'devnet' },
+    }))
+    // a hub that answers pad.gateways(label) from a table (nothing else is asked)
+    const padIface = new ethers.Interface(['function gateways(uint32) view returns (bytes32)'])
+    const hubWith = (wired) => ({
+      provider: null,
+      getBlockNumber: async () => 1000,
+      call: async (tx) => {
+        const [label] = padIface.decodeFunctionData('gateways', tx.data)
+        return padIface.encodeFunctionResult('gateways', [wired[Number(label)] ?? ethers.ZeroHash])
+      },
+    })
+
+    const before = await buildManifest({ profile, stateFile, hubProvider: hubWith({}) })
+    expect(before.chains.map((c) => c.id)).to.deep.equal([]) // no EVM gateway in this state, Solana unwired
+
+    const m = await buildManifest({ profile, stateFile, hubProvider: hubWith({ 1: STORE }) })
+    expect(m.chains).to.deep.equal([{
+      label: 1, id: 'solana', kind: 'solana', cluster: 'devnet',
+      programId: '3mypQvfiLtRHQhWStYyQ6cUu6YC4hqUFBXcNNme3H95g',
+      store: 'GF11J7y5MhHFVDKJhcMFBYwVD2QirCDF2bJi9U2dUzKB',
+      usdcVault: 'Bgf7rsFXzp6vDD8zZKwsDViKW3FT8LDdhB63My5a5nZB',
+      rpc: 'https://api.devnet.solana.com', explorer: 'https://solscan.io', vault: 'cctp',
+    }])
+    // no EVM field a site could mistake for a chain it signs on
+    for (const k of ['chainId', 'gateway', 'usdc', 'usd']) expect(m.chains[0]).to.not.have.property(k)
+    // the mainnet profile names an RPC that answers browsers (api.mainnet-beta refuses them)
+    expect(P.PROFILES.mainnet.solana.browserRpc).to.equal('https://solana-rpc.publicnode.com')
+
+    // a different key wired on label 1 is not ours: not listed
+    const other = await buildManifest({ profile, stateFile, hubProvider: hubWith({ 1: '0x' + 'ab'.repeat(32) }) })
+    expect(other.chains).to.deep.equal([])
+  })
 })

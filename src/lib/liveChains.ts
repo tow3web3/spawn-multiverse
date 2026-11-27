@@ -62,6 +62,9 @@ export interface ChainSet {
   /** Chains a user can actually trade on in the current mode: the
    * manifest's list on-chain (never more), the six in the simulation. */
   live: Chain[]
+  /** The live chains this site trades FROM — it signs with EVM wallets, so
+   * Solana is live but not among them on-chain (the simulation: all six). */
+  tradable: Chain[]
   /** Mainnet only: the chains of the universe not live yet that have a day
    * to join (Solana, 18 Nov) — shown with that day, never as tradable. */
   joining: JoiningChain[]
@@ -99,8 +102,13 @@ export function useChainSet(): ChainSet {
         })
       : []
   const count = live.length + joining.length
+  const trade = onchain?.tradeChains
+  // before the provider has booted its EVM chains, every live chain but
+  // Solana (the one chain the site never signs on)
+  const tradable = onchain ? live.filter((c) => (trade?.length ? trade.includes(c.id) : c.id !== 'solana')) : live
   return {
     live,
+    tradable,
     joining,
     joinNote: joining.map((j) => `${j.sentence}.`).join(' '),
     design: DESIGN_CHAINS,

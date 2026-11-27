@@ -1309,6 +1309,45 @@ async function buildManifest({ profile, stateFile, hubProvider, previous, provid
       ...(profile.mainnet ? { depositCap: await capOf(net, all[net].usd, spokeProvider(net, cfg)) } : {}),
     })
   }
+  // SOLANA (label 1): not an EVM chain, so not one of `nets`. Listed by the
+  // same rule — once the hub has wired its store — as an entry of its own
+  // kind: no chain id, no EVM contracts; base58 keys, the cluster, an RPC a
+  // browser may call, and its explorer. The site derives each token's SPL
+  // mint from `programId` (seeds ["Mint", hub token as 32 bytes]).
+  const sol = profile.solana && all.solana?.store ? all.solana : null
+  if (sol) {
+    const wired = await wiredOnHub(1)
+    const listed =
+      wired === undefined
+        ? !!previous?.chains?.some((c) => c.label === 1 && c.kind === 'solana' && c.store === ethers.encodeBase58(sol.store))
+        : same(wired, sol.store)
+    if (listed) {
+      const cfg = profile.solana
+      // the vault's cap, in USDC units, from the gateway's own client on
+      // mainnet; the previous manifest's when Solana cannot be read
+      let depositCap
+      if (profile.mainnet) {
+        try {
+          const r = require('./lib-solana').readSolana(profile)
+          if (r.ok && same(r.store, sol.store) && r.depositCap !== undefined) depositCap = String(r.depositCap)
+        } catch {
+          /* unreadable: fall back below */
+        }
+        depositCap ??= previous?.chains?.find((c) => c.kind === 'solana')?.depositCap
+      }
+      chains.push({
+        label: 1, id: cfg.id ?? 'solana', kind: 'solana',
+        cluster: sol.cluster ?? cfg.cluster,
+        programId: sol.programId ?? cfg.programId,
+        store: ethers.encodeBase58(sol.store),
+        ...(sol.vault ? { usdcVault: ethers.encodeBase58(sol.vault) } : {}),
+        rpc: cfg.browserRpc ?? cfg.rpc,
+        explorer: cfg.explorer ?? 'https://solscan.io',
+        vault: 'cctp',
+        ...(depositCap !== undefined ? { depositCap } : {}),
+      })
+    }
+  }
   return {
     ...(profile.mainnet ? { network: 'mainnet' } : {}),
     ...(profile.universe ? { universe: profile.universe } : {}),

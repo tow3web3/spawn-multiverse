@@ -41,11 +41,14 @@ export interface LogSource {
 
 /**
  * Where a chain's event logs are read from, in order — NOT always the
- * manifest's RPC. Probed from a browser origin on 2026-11-16 (read-only):
+ * manifest's RPC. Probed from a browser origin on 2026-11-16 and 2026-11-27
+ * (read-only):
  *  - Base: mainnet.base.org answers EVERY eth_getLogs with 429 "request limit
  *    reached" (eth_call works, so state reads stay there). publicnode serves
- *    50,000-block ranges back for months; tenderly ≤ 1,000; drpc's free tier
- *    ≤ 100.
+ *    ranges up to 50,000 blocks ("exceed maximum block range" above), back
+ *    for months; tenderly ≤ 1,000; drpc's free tier ≤ 100. Base makes a
+ *    block every 0.2s now (~430,000 a day): 50,000-block calls keep a
+ *    mainnet backfill to ~9 calls per day of history.
  *  - BNB Chain: bsc-dataseed (the manifest's) serves no logs at all ("limit
  *    exceeded"); publicnode serves 50,000-block ranges; drpc ≤ 100.
  *  - Ethereum: publicnode serves ~1 day of history only (older: 403
@@ -58,12 +61,12 @@ export interface LogSource {
  */
 const LOG_SOURCES: Record<number, LogSource[]> = {
   8453: [
-    { url: 'https://base-rpc.publicnode.com', span: 9_999n },
+    { url: 'https://base-rpc.publicnode.com', span: 49_999n },
     { url: 'https://base.gateway.tenderly.co', span: 999n },
     { url: 'https://base.drpc.org', span: 99n },
   ],
   56: [
-    { url: 'https://bsc-rpc.publicnode.com', span: 9_999n },
+    { url: 'https://bsc-rpc.publicnode.com', span: 49_999n },
     { url: 'https://bsc.drpc.org', span: 99n },
   ],
   1: [
@@ -106,8 +109,13 @@ export function logSources(chainId: number, primary: string, local: boolean): Lo
   }))
 }
 
-/** Parallel calls per wave — fast backfill, polite to public nodes. */
-const WAVE = 8
+/** Parallel calls per wave — publicnode answers 4 at a time without a 429
+ * over a 100-call backfill (measured 2026-11-27). */
+const WAVE = 4
+/** A fallback endpoint (narrower ranges) refuses a read that would take it
+ * more calls than this: the poll retries the first endpoint after its
+ * cool-down instead of flooding a node that serves 1,000 blocks a call. */
+const MAX_FALLBACK_CALLS = 200
 /** An endpoint that failed is skipped for this long before being asked again. */
 const COOLDOWN_MS = 60_000
 
@@ -125,7 +133,8 @@ export function logReader(chain: Chain, sources: LogSource[]): LogReader {
   const nodes = sources.map((s) => ({
     span: s.span,
     downUntil: 0,
-    client: createPublicClient({ chain, transport: http(s.url, { retryCount: 1 }) }),
+    // a 429 is retried on the same node (viem backs off) before it counts as down
+    client: createPublicClient({ chain, transport: http(s.url, { retryCount: 3, retryDelay: 300 }) }),
   }))
 
   const read = async (address: Address, from: bigint, to: bigint, start: number): Promise<Log[]> => {
@@ -135,6 +144,8 @@ export function logReader(chain: Chain, sources: LogSource[]): LogReader {
     const node = nodes[i]
     const ranges: [bigint, bigint][] = []
     for (let b = from; b <= to; b += node.span + 1n) ranges.push([b, b + node.span > to ? to : b + node.span])
+    if (i > 0 && ranges.length > MAX_FALLBACK_CALLS)
+      throw new Error(`log range ${from}–${to} is too wide for the fallback ${i} (${ranges.length} calls)`)
     const out: Log[] = []
     for (let w = 0; w < ranges.length; w += WAVE) {
       const wave = await Promise.all(

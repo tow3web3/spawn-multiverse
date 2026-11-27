@@ -104,6 +104,12 @@ const solanaOf = (net) => ({
   cluster: net === 'mainnet' ? 'mainnet-beta' : 'devnet',
   eid: net === 'mainnet' ? 30168 : 40168,
   rpc: env('RPC_SOLANA', net === 'mainnet' ? 'https://api.mainnet-beta.solana.com' : 'https://api.devnet.solana.com'),
+  // what the SITE reads Solana through (the frontend manifest): an RPC that
+  // answers a browser — api.mainnet-beta.solana.com refuses browser origins
+  // (403 "Access forbidden"); publicnode serves them, CORS *. Devnet's
+  // public RPC answers browsers.
+  browserRpc: env('RPC_SOLANA_BROWSER', net === 'mainnet' ? 'https://solana-rpc.publicnode.com' : 'https://api.devnet.solana.com'),
+  explorer: 'https://solscan.io',
   programId: env('SOLANA_PROGRAM_ID', '3mypQvfiLtRHQhWStYyQ6cUu6YC4hqUFBXcNNme3H95g'),
   gas: BigInt(env('SOLANA_GAS', '400000')),
   unit: BigInt(env('SOLANA_UNIT', '3000000')),

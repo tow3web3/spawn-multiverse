@@ -57,15 +57,19 @@ export function TokenPage({ num, onBack }: { num: number; onBack: () => void }) 
   // a deployment runs the chains its manifest lists — never more
   const chainSet = useChainSet()
   const liveChains = chainSet.live
+  // the chains this page trades FROM (on-chain: the EVM ones — Solana is
+  // live, but this page signs with EVM wallets)
+  const tradeChains = chainSet.tradable
+  const solanaOnly = liveChains.filter((ch) => !tradeChains.some((t) => t.id === ch.id))
   const info = onchain?.chainInfo
   // the dollar of the SELECTED chain: labels, decimals and approvals follow it
   const dollar = dollarOn(chain, info)
   useEffect(() => {
-    if (!liveChains.length || liveChains.some((c) => c.id === chain)) return
+    if (!tradeChains.length || tradeChains.some((c) => c.id === chain)) return
     // start from the hub chain's own gateway when there is one: it is instant
-    setChain(liveChains.find((c) => info?.[c.id]?.local)?.id ?? liveChains[0].id)
+    setChain(tradeChains.find((c) => info?.[c.id]?.local)?.id ?? tradeChains[0].id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onchain?.chains?.join(), chain])
+  }, [onchain?.chains?.join(), onchain?.tradeChains?.join(), chain])
   const [usdStr, setUsdStr] = useState('50')
   const [pct, setPct] = useState(50)
   /** `neutral`: it came back whole (refused at its minimum) — not an error. */
@@ -666,7 +670,7 @@ export function TokenPage({ num, onBack }: { num: number; onBack: () => void }) 
 
             <p className={`${label} mt-3`}>{chainSet.single ? 'ON' : 'FROM WHICH CHAIN?'}</p>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {liveChains.map((ch) => {
+              {tradeChains.map((ch) => {
                 const na = onchain?.unavailable?.[num]?.[ch.id]
                 return (
                   <button
@@ -719,7 +723,38 @@ export function TokenPage({ num, onBack }: { num: number; onBack: () => void }) 
                   <span className="whitespace-nowrap rounded bg-ink px-1 text-[8px] text-lime">{text}</span>
                 </button>
               ))}
+              {/* a live chain this page does not sign on (Solana): shown live,
+                  never selectable — its address is in CONTRACT ADDRESSES */}
+              {solanaOnly.map((ch) => {
+                const open = !!onchain?.contracts?.[num]?.replicas[ch.id]
+                return (
+                  <span
+                    key={ch.id}
+                    data-chain={ch.id}
+                    data-not-here={ch.id}
+                    title={`${chainName(ch.id)} is live${open ? `: $${c.ticker} is open there, at the same price` : ''}. This page signs with EVM wallets — trade here from one of the other chains.`}
+                    className="inline-flex cursor-default items-center gap-1.5 rounded-lg border-2 border-dashed border-ink/30 bg-white py-1 pl-1.5 pr-2.5 font-mono text-[10px] font-bold"
+                  >
+                    <ChainLogo id={ch.id} size={18} />
+                    <span className="opacity-50">{ch.label}</span>
+                    <span className="whitespace-nowrap rounded bg-up/15 px-1 text-[8px] text-up">LIVE ✓</span>
+                  </span>
+                )
+              })}
             </div>
+            {solanaOnly.length > 0 && (
+              <p className="mt-1.5 font-mono text-[9px] font-bold leading-relaxed opacity-60" data-testid="solana-note">
+                {solanaOnly.map((ch) => chainName(ch.id).toUpperCase()).join(', ')} IS LIVE
+                {solanaOnly.some((ch) => onchain?.contracts?.[num]?.replicas[ch.id])
+                  ? ` — $${c.ticker} IS OPEN THERE AT THE SAME PRICE (ADDRESS BELOW)`
+                  : ''}
+                . THIS PAGE SIGNS WITH EVM WALLETS: TRADE HERE FROM{' '}
+                {tradeChains.length === 1
+                  ? chainName(tradeChains[0].id).toUpperCase()
+                  : `ONE OF THE ${tradeChains.length === 5 ? 'FIVE' : 'OTHER'} CHAINS ABOVE`}
+                .
+              </p>
+            )}
             <p className="mt-1.5 font-mono text-[9px] font-bold opacity-45">
               {chainSet.single ? 'ONE CHAIN, ONE TRANSACTION ⚡' : 'SAME PRICE EVERYWHERE ✓'}
               {onchain && onchain.network !== 'local' && !chainSet.single
@@ -1138,7 +1173,7 @@ export function TokenPage({ num, onBack }: { num: number; onBack: () => void }) 
                       <ChainLogo id={ch.id} size={20} />
                     </span>
                     <span className="font-mono text-[10px] font-bold">{na ? '—' : fmtPrice(c.price)}</span>
-                    {na === 'closed' ? (
+                    {na === 'closed' && tradeChains.some((t) => t.id === ch.id) ? (
                       <button
                         type="button"
                         onClick={() => setChain(ch.id)}

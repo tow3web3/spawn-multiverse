@@ -153,7 +153,7 @@ export function HowItWorks() {
           </div>
           {/* the two dollars, by their real marks */}
           <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] font-bold tracking-wide text-white/50">
-            <CoinLogo id="usdc" size={14} /> USDC ON BASE, OPTIMISM, ARBITRUM, ETHEREUM ·
+            <CoinLogo id="usdc" size={14} /> USDC ON BASE, OPTIMISM, ARBITRUM, ETHEREUM, SOLANA ·
             <CoinLogo id="usdt" size={14} /> USDT ON BNB CHAIN · ONE SET OF CLAIMS BEHIND BOTH
           </p>
         </div>

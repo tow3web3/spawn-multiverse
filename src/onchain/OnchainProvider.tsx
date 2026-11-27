@@ -121,9 +121,14 @@ import {
   tokenAbi,
   usdAbi,
   usdcAbi,
+  isSolanaEntry,
   type Manifest,
+  type ManifestChain,
+  type SolanaManifestChain,
 } from './abi'
 import { logReader, logSources, rpcTransport, type LogReader } from './rpc'
+import { mintOf, readAccounts } from './solana'
+import { solscanToken } from '../lib/solana'
 import type { FaceId } from '../components/Faces'
 
 const FEE_MODE_NAME: readonly FeeMode[] = ['holders', 'split', 'dev', 'burn']
@@ -166,8 +171,9 @@ const FUNDER_PK = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f
 // (~33h on Base's 2s blocks) — keeps page loads fast on capped public RPCs.
 // Mainnet reads its whole tape from the manifest's `fromBlock`: holders, the
 // chain allocation and volume are summed from it, and a truncated tape would
-// show them wrong. Its log endpoints take 10,000-block calls (rpc.ts), about
-// five calls per day of history.
+// show them wrong. Its log endpoint takes 50,000-block calls (rpc.ts); Base
+// makes 0.2s blocks now, so that is ~9 calls per day of history (103 for the
+// first 11 days) — a cost that grows with the protocol's age.
 const BACKFILL_BLOCKS = 60_000n
 /** The risk notice is accepted once per deployment generation: v7.2 (one
  * universe, six chains, two dollars) carries risks the v7.1 notice did not. */
@@ -493,6 +499,15 @@ export function OnchainProvider({
   const manifestRef = useRef<Manifest | null>(null)
   const hubClientRef = useRef<PublicClient | null>(null)
   const hubChainRef = useRef<Chain | null>(null)
+  /** Solana (label 1) when the manifest lists it: read-only here. */
+  const solanaRef = useRef<SolanaManifestChain | null>(null)
+  const [solanaSide, setSolanaSide] = useState<SolanaManifestChain | null>(null)
+  /** Per hub token (lowercase): its Solana replica mint, and whether that
+   * account exists yet (the token is open there). */
+  const solMintsRef = useRef<Map<string, { mint: string; exists: boolean; supply: bigint }>>(new Map())
+  /** The Solana gateway's USDC vault balance (6 decimals), when read. */
+  const solVaultRef = useRef<bigint | null>(null)
+  const solReadAtRef = useRef(0)
   /** The pad's event logs: read from endpoints that serve logs (rpc.ts),
    * which on mainnet is NOT the manifest's hub RPC. */
   const hubLogsRef = useRef<LogReader | null>(null)
@@ -789,13 +804,19 @@ export function OnchainProvider({
     // 2. event tape -> history, volume, holders, chain allocation (hub).
     //    No block-number cache: a poll right after a trade must see its block.
     //    The tape is a cursor: a block read too early is never read again. Logs
-    //    come from other nodes than the head (rpc.ts), which can trail it by a
-    //    block or two — so on a public network the cursor stops 2 blocks short
-    //    (~4s on Base) instead of trusting a node to have the head already.
+    //    come from other nodes than the head (rpc.ts), which can trail it — so
+    //    on a public network the cursor stops 10 blocks short (2s on Base's
+    //    0.2s blocks) instead of trusting a node to have the head already.
+    //    A tape that cannot be read this time is NOT fatal: the cursor stays,
+    //    the next poll tries again, and the rest of this poll (replicas, the
+    //    chains' state, the wallet) still runs.
     const head = await hub.getBlockNumber({ cacheTime: 0 })
-    const latest = isLocalRef.current || head < 2n ? head : head - 2n
-    if (latest >= lastBlockRef.current) {
-      const logs = await hubLogsRef.current!.getLogs(m.pad, lastBlockRef.current, latest)
+    const latest = isLocalRef.current || head < 10n ? head : head - 10n
+    const logs =
+      latest >= lastBlockRef.current
+        ? await hubLogsRef.current!.getLogs(m.pad, lastBlockRef.current, latest).catch(() => null)
+        : null
+    if (logs) {
       lastBlockRef.current = latest + 1n
       const parsed = parseEventLogs({ abi: padAbi, logs })
       const byToken = new Map<string, TokenEntry>()
@@ -857,6 +878,31 @@ export function OnchainProvider({
           iosRef.current.map((c) => replicaAddr(c.id, entry.token).catch(() => ZERO as Address)),
         ),
       )
+      // Solana: each token's replica is an SPL mint at a derived address;
+      // it is open there once that account exists. One getMultipleAccounts
+      // for every token and the USDC vault, at most every 30s (a token not
+      // known yet triggers a read at once). Never fails the poll.
+      const sol = solanaRef.current
+      if (sol) {
+        const fresh = entries.some(([, e]) => !solMintsRef.current.has(e.token.toLowerCase()))
+        if (fresh || Date.now() - solReadAtRef.current > 30_000) {
+          try {
+            const mints = entries.map(([, e]) => [e.token.toLowerCase(), mintOf(sol, e.token)] as const)
+            const got = await readAccounts(sol.rpc, [...mints.map(([, m]) => m), ...(sol.usdcVault ? [sol.usdcVault] : [])])
+            for (const [token, mint] of mints) {
+              const a = got.get(mint)
+              solMintsRef.current.set(token, { mint, exists: !!a?.mint, supply: a?.mint?.supply ?? 0n })
+            }
+            if (sol.usdcVault) {
+              const v = got.get(sol.usdcVault)
+              if (v?.amount !== undefined) solVaultRef.current = v.amount
+            }
+            solReadAtRef.current = Date.now()
+          } catch {
+            /* Solana's RPC did not answer — keep what we knew */
+          }
+        }
+      }
       const unavailable: Record<number, Record<string, Availability>> = {}
       for (const [num, entry] of entries) {
         const failed = syncFailedRef.current.get(entry.token.toLowerCase())
@@ -872,6 +918,16 @@ export function OnchainProvider({
             canOpen: c.v72,
           })
           if (why) (unavailable[num] ??= {})[c.id] = why
+        }
+        if (sol) {
+          const known = solMintsRef.current.get(entry.token.toLowerCase())
+          // unknown (Solana unreadable so far): say nothing rather than guess
+          if (known && !known.exists) {
+            // every launch SYNCs to Solana: a young token is still arriving;
+            // an older one was not sent there — it is opened from Solana
+            const young = Date.now() - entry.meta.spawnedAt < 20 * 60_000
+            ;(unavailable[num] ??= {})[sol.id] = young ? 'arriving' : 'closed'
+          }
         }
       }
       unavailableRef.current = unavailable
@@ -1103,8 +1159,13 @@ export function OnchainProvider({
         if (!res.ok) throw new Error('no manifest')
         const manifest = (await res.json()) as Manifest
         if (!manifest?.pad || !Array.isArray(manifest.chains)) throw new Error('bad manifest')
-        if (manifest.chains.some((c) => !c.usdc))
+        // Solana (label 1) is listed as an entry of its own kind: read, never
+        // booted as an EVM chain (no chain id, no EVM contracts there)
+        const evmChains = manifest.chains.filter((c): c is ManifestChain => !isSolanaEntry(c))
+        if (evmChains.some((c) => !c.usdc))
           throw new Error('pre-v7 deployment manifest (no dollar token) — redeploy or wait for the v7 rollout')
+        solanaRef.current = manifest.chains.find(isSolanaEntry) ?? null
+        setSolanaSide(solanaRef.current)
         manifestRef.current = manifest
         scopeRef.current = manifest.pad.toLowerCase()
         // which generation this deployment is: v7.2 is one universe on six
@@ -1173,7 +1234,7 @@ export function OnchainProvider({
         }
 
         iosRef.current = await Promise.all(
-          manifest.chains.map(async (c) => {
+          evmChains.map(async (c) => {
             const chainId = c.chainId ?? manifest.chainId
             const rpc = c.rpc ?? manifest.rpc
             const sameAsHub = chainId === manifest.chainId && rpc === manifest.rpc
@@ -2705,17 +2766,50 @@ export function OnchainProvider({
   const contracts = useMemo(() => {
     void version
     const out: Record<number, TokenContracts> = {}
-    const hubChain = iosRef.current.find((c) => c.local)?.id ?? iosRef.current[0]?.id ?? ''
+    const hubIo = iosRef.current.find((c) => c.local) ?? iosRef.current[0]
+    const hubChain = hubIo?.id ?? ''
+    const evmLink = (c: ChainIO | undefined, a: string) =>
+      c?.chain.blockExplorers ? `${c.chain.blockExplorers.default.url}/token/${a}` : ''
+    const sol = solanaRef.current
     for (const [num, entry] of entriesRef.current) {
       const replicas: Record<string, string> = {}
+      const links: Record<string, string> = { hub: evmLink(hubIo, entry.token) }
       for (const c of iosRef.current) {
         const rep = replicaCache.current.get(`${c.id}:${entry.token}`)
-        if (rep) replicas[c.id] = rep
+        if (rep) {
+          replicas[c.id] = rep
+          links[c.id] = evmLink(c, rep)
+        }
       }
-      out[num] = { hubChain, hub: entry.token, replicas }
+      // Solana: the derived mint, once its account exists
+      const sm = sol ? solMintsRef.current.get(entry.token.toLowerCase()) : undefined
+      if (sol && sm?.exists) {
+        replicas[sol.id] = sm.mint
+        links[sol.id] = solscanToken(sm.mint, sol.cluster, sol.explorer)
+      }
+      out[num] = { hubChain, hub: entry.token, replicas, links }
     }
     return out
   }, [version])
+
+  /** The live chains this site trades from: the EVM ones it booted. */
+  const tradeChains = useMemo(() => {
+    void version
+    return iosRef.current.map((c) => c.id)
+  }, [version])
+  const solanaInfo = useMemo(() => {
+    void version
+    if (!solanaSide) return undefined
+    const cap = solanaSide.depositCap
+    const vault = solVaultRef.current
+    return {
+      cluster: solanaSide.cluster,
+      programId: solanaSide.programId,
+      explorer: solanaSide.explorer ?? 'https://solscan.io',
+      depositCap: cap !== undefined ? fromUnits(BigInt(cap), 6) : undefined,
+      liquidity: vault !== null ? fromUnits(vault, 6) : undefined,
+    }
+  }, [version, solanaSide])
 
   const bags = useMemo(() => {
     void version
@@ -2771,6 +2865,8 @@ export function OnchainProvider({
         sponsored,
         airdrop: network === 'mainnet' ? undefined : airdrop,
         chains: chainIds,
+        tradeChains,
+        solana: solanaInfo,
         chainInfo,
         hubPaused,
         walletSource,
@@ -2812,6 +2908,8 @@ export function OnchainProvider({
       sponsored,
       airdrop,
       chainIds,
+      tradeChains,
+      solanaInfo,
       chainInfo,
       contracts,
       hubPaused,

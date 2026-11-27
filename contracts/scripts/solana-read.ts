@@ -9,7 +9,7 @@
  *
  * Out: { ok: true, store, vault, vaultUsdc, claimsTotal, poolTotal,
  * usdDustE18, returnUnit, tradeLegs, spawnLegs, openLegs, moveLegs: {label:
- * legs}, paused, hubEid, hubPad, peer, hubUnit: {replicaRent,
+ * legs}, paused, depositCap, hubEid, hubPad, peer, hubUnit: {replicaRent,
  * userAccountRent, suggested}, tank } — every amount a decimal string (USDC
  * amounts in 6-decimal units, the return unit in hub-native wei, rents and
  * the tank in lamports) — or { ok: false, error }.
@@ -57,6 +57,7 @@ async function main(): Promise<void> {
     openLegs: s.openLegs,
     moveLegs,
     paused: !!s.paused,
+    depositCap: String(s.depositCap),
     hubEid: s.hubEid,
     hubPad: hex(s.hubPad),
     peer: hex(client.peerAddress),

@@ -79,7 +79,20 @@
         "decimals": 18
       },
       "depositCap": "10000000000000000000000"
+    },
+    {
+      "label": 1,
+      "id": "solana",
+      "kind": "solana",
+      "cluster": "mainnet-beta",
+      "programId": "3mypQvfiLtRHQhWStYyQ6cUu6YC4hqUFBXcNNme3H95g",
+      "store": "GF11J7y5MhHFVDKJhcMFBYwVD2QirCDF2bJi9U2dUzKB",
+      "usdcVault": "Bgf7rsFXzp6vDD8zZKwsDViKW3FT8LDdhB63My5a5nZB",
+      "rpc": "https://solana-rpc.publicnode.com",
+      "explorer": "https://solscan.io",
+      "vault": "cctp",
+      "depositCap": "25000000000"
     }
   ],
-  "deployedAt": 1794794393382
+  "deployedAt": 1795807745935
 }

@@ -312,6 +312,8 @@ async function runSolana(opts) {
     const fresh = loadState(stateFile)
     fresh.solana = {
       ...(fresh.solana ?? {}), kind: 'solana', label: 1, eid: sol.eid, store: ids.store, peer: ids.peer,
+      // what the frontend manifest needs to name it (buildManifest)
+      programId: sol.programId, cluster: sol.cluster,
       ...(ids.vault ? { vault: ids.vault } : {}),
       ...(opts.prepays ? { prepays: { ...opts.prepays, recordedAt: new Date().toISOString() } } : {}),
     }

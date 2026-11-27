@@ -132,6 +132,7 @@ export const tokenAbi = parseAbi([
 export interface ManifestChain {
   label: number
   id: string
+  kind?: undefined
   gateway: `0x${string}`
   /** This chain's OmniUSD vault (18-decimal claims on its USDC). */
   usd: `0x${string}`
@@ -155,6 +156,32 @@ export interface ManifestChain {
   /** v7.2: this chain's dollar when it differs from the manifest's. */
   dollar?: { symbol: string; decimals: number }
 }
+
+/** Solana (label 1): not an EVM chain — no chain id, no EVM contracts.
+ * Its keys are base58; each token's replica is an SPL mint the site derives
+ * from `programId` (seeds ["Mint", hub token as 32 bytes]). */
+export interface SolanaManifestChain {
+  label: number
+  id: string
+  kind: 'solana'
+  /** 'mainnet-beta' | 'devnet' */
+  cluster: string
+  programId: string
+  /** The gateway's OApp store — what the pad names as gateway 1. */
+  store: string
+  /** The gateway's USDC vault (an SPL token account). */
+  usdcVault?: string
+  /** An RPC that answers a browser. */
+  rpc: string
+  /** "https://solscan.io" */
+  explorer?: string
+  vault?: 'cctp'
+  /** The vault's cap in USDC units (6 decimals). */
+  depositCap?: number | string
+}
+export type AnyManifestChain = ManifestChain | SolanaManifestChain
+export const isSolanaEntry = (c: AnyManifestChain): c is SolanaManifestChain =>
+  (c as SolanaManifestChain).kind === 'solana'
 
 export interface Manifest {
   /** 'mainnet' flips the site into guarded real-money mode. */
@@ -183,5 +210,6 @@ export interface Manifest {
   /** v7 fees: true = the protocol's tank pays every message (testnets);
    * otherwise every gateway call must attach its `quote*` fee. */
   sponsored?: boolean
-  chains: ManifestChain[]
+  /** EVM chains, and — once the hub has wired it — Solana (`kind: 'solana'`). */
+  chains: AnyManifestChain[]
 }

@@ -245,6 +245,8 @@
     "store": "0xe27570e3d9d6dca198b299fae076f3dc69a86c1f543637ed0c21d61d1661aefa",
     "peer": "0xe27570e3d9d6dca198b299fae076f3dc69a86c1f543637ed0c21d61d1661aefa",
     "vault": "0x9ebd9f0c854704a11ae17de3522e5f8e272844b2e337209681be2da182b560ce",
-    "wired": true
+    "wired": true,
+    "programId": "3mypQvfiLtRHQhWStYyQ6cUu6YC4hqUFBXcNNme3H95g",
+    "cluster": "devnet"
   }
 }

@@ -37,6 +37,18 @@ export function GuardedBanner() {
             </span>
           )
         })}
+        {/* Solana: its vault is read from the program, not an EVM chain */}
+        {onchain.solana?.depositCap !== undefined && (
+          <span
+            className="inline-flex items-center gap-1.5 whitespace-nowrap"
+            data-cap="solana"
+            title={`Solana's vault: ${onchain.solana.liquidity !== undefined ? money(onchain.solana.liquidity) : '—'} of ${money(onchain.solana.depositCap)} USDC`}
+          >
+            <ChainLogo id="solana" size={15} />
+            <CoinLogo id="usdc" size={13} />
+            {onchain.solana.liquidity !== undefined ? money(onchain.solana.liquidity) : '—'} / {money(onchain.solana.depositCap)}
+          </span>
+        )}
         {onchain.hubPaused && <span className="text-down">· HUB PAUSED — BUYS & LAUNCHES CLOSED, SELLS OPEN</span>}
         <span className="ml-auto inline-flex items-center gap-3">
           <button
@@ -85,12 +97,17 @@ export function RiskNotice() {
     [
       'CAPPED ON PURPOSE',
       `Each chain's vault is capped so the worst case stays small: ${
-        live.length ? live.map((c) => `${chainName(c.id)} ${capOf(c.id)}`).join(', ') : 'see the strip above'
+        live.length
+          ? [
+              ...live.map((c) => `${chainName(c.id)} ${capOf(c.id)}`),
+              ...(onchain?.solana?.depositCap !== undefined ? [`Solana ${money(onchain.solana.depositCap)} USDC`] : []),
+            ].join(', ')
+          : 'see the strip above'
       }. A buy that would go past a cap is refused.`,
     ],
     [
       'ONE UNIVERSE, SIX CHAINS',
-      `One token, one supply, one price on every chain. Trading is live on ${listNames(live) || cs.names}; a chain that is not listed there cannot be traded on yet.${cs.joinNote ? ` ${cs.joinNote}` : ''}`,
+      `One token, one supply, one price on every chain. Trading is live on ${cs.names}; a chain that is not listed there cannot be traded on yet.${cs.tradable.length < cs.live.length ? ` This site signs with EVM wallets, so it trades from ${listNames(cs.tradable)}; ${listNames(cs.live.filter((c) => !cs.tradable.includes(c)))} is traded from its own wallets.` : ''}${cs.joinNote ? ` ${cs.joinNote}` : ''}`,
     ],
     ...(bnb
       ? ([
